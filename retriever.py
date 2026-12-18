@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 from config import settings
 
@@ -33,7 +32,12 @@ class VectorSearchEngine:
         self.metadata_path = os.path.join(index_dir, "metadata.json")
         self._lock = threading.RLock()
 
-        self.model = model if model is not None else SentenceTransformer(model_name)
+        if model is not None:
+            self.model = model
+        else:
+            from sentence_transformers import SentenceTransformer
+
+            self.model = SentenceTransformer(model_name)
         self.dimension = int(self.model.get_sentence_embedding_dimension())
         self.index = faiss.IndexFlatIP(self.dimension)
         self.documents: List[Dict[str, Any]] = []
