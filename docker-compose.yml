@@ -1,0 +1,33 @@
+services:
+  api:
+    build: .
+    container_name: semantic-doc-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - INDEX_DIR=/app/data/index
+    volumes:
+      - index_data:/app/data/index
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+  ui:
+    build: .
+    container_name: semantic-doc-ui
+    depends_on:
+      - api
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - INDEX_DIR=/app/data/index
+    volumes:
+      - index_data:/app/data/index
+    command: streamlit run app.py --server.address 0.0.0.0 --server.port 8501
+
+volumes:
+  index_data:
