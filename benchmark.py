@@ -44,7 +44,7 @@ def run_benchmark(
         faiss_latencies.append((time.perf_counter() - t0) * 1000.0)
 
     arr = np.asarray(faiss_latencies)
-    print(f"Index type       : IndexIDMap2(IndexFlatIP)")
+    print("Index type       : IndexIDMap2(IndexFlatIP)")
     print(f"Chunks indexed   : {num_chunks:,} (dim={dim})")
     print(f"Index build time : {build_ms:.2f} ms")
     print(f"Queries tested   : {num_queries} (top_k={top_k})")
