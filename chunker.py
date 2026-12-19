@@ -1,3 +1,4 @@
+import hashlib
 import io
 import re
 from typing import Any, Dict, List
@@ -5,6 +6,11 @@ from typing import Any, Dict, List
 import pypdf
 
 SUPPORTED_EXTENSIONS = (".pdf", ".txt", ".md")
+
+
+def compute_content_hash(content: bytes) -> str:
+    """Return SHA-256 hex digest for deduplicating uploaded documents."""
+    return hashlib.sha256(content).hexdigest()
 
 
 def clean_text(text: str) -> str:
@@ -90,6 +96,7 @@ def build_document_chunks(
     start_id: int = 0,
 ) -> List[Dict[str, Any]]:
     """Extract and chunk an uploaded document into indexed metadata records."""
+    content_hash = compute_content_hash(content)
     pages = extract_pages_from_bytes(filename=filename, content=content)
     records: List[Dict[str, Any]] = []
     next_id = start_id
@@ -106,6 +113,7 @@ def build_document_chunks(
                 {
                     "id": next_id,
                     "filename": filename,
+                    "content_hash": content_hash,
                     "page": page_num,
                     "chunk_index": chunk_idx,
                     "source": f"{filename} (Page {page_num}, Chunk {chunk_idx + 1})",

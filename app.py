@@ -1,7 +1,7 @@
 import os
 import streamlit as st
 
-from chunker import build_document_chunks
+from chunker import build_document_chunks, compute_content_hash
 from config import settings
 from qa import generate_answer
 from retriever import VectorSearchEngine
@@ -48,18 +48,32 @@ with st.sidebar:
             st.warning("Select at least one PDF, TXT, or Markdown file first.")
         else:
             total_added = 0
+            skipped = 0
+            replaced = 0
             for f in uploaded_files:
                 try:
+                    raw_bytes = f.getvalue()
+                    content_hash = compute_content_hash(raw_bytes)
+                    if engine.has_content_hash(content_hash):
+                        skipped += 1
+                        continue
+                    if engine.has_filename(f.name):
+                        replaced += engine.delete_document(f.name, persist=False)
                     chunks = build_document_chunks(
                         filename=f.name,
-                        content=f.getvalue(),
+                        content=raw_bytes,
                         chunk_size=chunk_size,
                         chunk_overlap=chunk_overlap,
                     )
                     total_added += engine.add_documents(chunks, persist=True)
                 except Exception as exc:
                     st.error(f"Failed to index {f.name}: {exc}")
-            st.success(f"Indexed {total_added} chunks across {len(uploaded_files)} file(s).")
+            summary = f"Indexed {total_added} chunk(s)"
+            if replaced:
+                summary += f" (replaced {replaced})"
+            if skipped:
+                summary += f", skipped {skipped} duplicate file(s)"
+            st.success(summary + ".")
 
     st.divider()
     stats = engine.get_stats()
@@ -98,17 +112,18 @@ show_prompt = col3.checkbox("Show RAG prompt", value=False)
 
 if st.button("Search & Answer", type="primary") and query.strip():
     with st.spinner("Searching FAISS index..."):
-        hits, latency_ms = engine.search_with_latency(query=query.strip(), top_k=top_k)
+        hits, timing = engine.search_with_timing(query=query.strip(), top_k=top_k)
         result = generate_answer(query=query.strip(), contexts=hits, min_score=min_score)
 
     st.subheader("Synthesized Answer")
     st.info(result["answer"])
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Retrieval Latency", f"{latency_ms:.2f} ms")
-    m2.metric("Top Confidence", f"{result['confidence']:.3f}")
-    m3.metric("Synthesis Mode", result["mode"].upper())
-    m4.metric("Citations", ", ".join(result["citations"]) if result["citations"] else "None")
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Embed Latency", f"{timing['embed_ms']:.2f} ms")
+    m2.metric("FAISS Search", f"{timing['faiss_ms']:.2f} ms")
+    m3.metric("Top Confidence", f"{result['confidence']:.3f}")
+    m4.metric("Synthesis Mode", result["mode"].upper())
+    m5.metric("Citations", ", ".join(result["citations"]) if result["citations"] else "None")
 
     st.subheader("Retrieved Source Passages")
     if not hits:

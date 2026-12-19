@@ -56,6 +56,9 @@ def test_health_and_stats(client):
     assert r.json()["status"] == "healthy"
     assert r.json()["indexed_vectors"] == 0
 
+    stats = client.get("/stats").json()
+    assert stats["index_type"] == "IndexIDMap2(IndexFlatIP)"
+
 
 def test_ingest_search_ask_and_delete_lifecycle(client):
     ingest_res = client.post(
@@ -69,6 +72,7 @@ def test_ingest_search_ask_and_delete_lifecycle(client):
         },
     )
     assert ingest_res.status_code == 201
+    assert ingest_res.json()["status"] == "indexed"
     assert ingest_res.json()["extracted_chunks"] == 1
 
     # Upload a markdown document
@@ -82,11 +86,13 @@ def test_ingest_search_ask_and_delete_lifecycle(client):
     assert docs_res.status_code == 200
     assert docs_res.json()["total_documents"] == 2
 
-    # Search
+    # Search includes embed_ms + faiss_ms + latency_ms timing breakdown
     search_res = client.post("/search", json={"query": "FAISS vector cosine", "top_k": 2})
     assert search_res.status_code == 200
     body = search_res.json()
     assert body["total_results"] == 2
+    assert body["embed_ms"] >= 0.0
+    assert body["faiss_ms"] >= 0.0
     assert body["results"][0]["filename"] == "vector_guide.md"
 
     # Ask
@@ -98,12 +104,19 @@ def test_ingest_search_ask_and_delete_lifecycle(client):
     ask_body = ask_res.json()
     assert ask_body["mode"] == "extractive"
     assert "FAISS" in ask_body["answer"]
+    assert ask_body["embed_ms"] >= 0.0
+    assert ask_body["faiss_ms"] >= 0.0
     assert ask_body["prompt"] is not None
 
-    # Delete single doc
+    # Delete single doc using IndexIDMap2.remove_ids()
     del_res = client.delete("/documents/db.md")
     assert del_res.status_code == 200
     assert del_res.json()["remaining_chunks"] == 1
+
+    # Confirm remaining doc still resolves accurately after ID removal
+    post_del_search = client.post("/search", json={"query": "FAISS cosine", "top_k": 2}).json()
+    assert post_del_search["total_results"] == 1
+    assert post_del_search["results"][0]["filename"] == "vector_guide.md"
 
     # Delete nonexistent doc returns 404
     missing_res = client.delete("/documents/nope.md")
@@ -113,6 +126,30 @@ def test_ingest_search_ask_and_delete_lifecycle(client):
     reset_res = client.delete("/documents")
     assert reset_res.status_code == 200
     assert reset_res.json()["total_index_size"] == 0
+
+
+def test_sha256_deduplication_and_replacement(client):
+    payload = b"FAISS vector search handles dense embeddings efficiently."
+    first = client.post("/upload", files={"file": ("notes.md", payload, "text/markdown")}).json()
+    assert first["status"] == "indexed"
+    assert first["total_index_size"] == 1
+
+    # Re-uploading identical bytes skips duplicates
+    dup = client.post("/upload", files={"file": ("notes.md", payload, "text/markdown")}).json()
+    assert dup["status"] == "duplicate_skipped"
+    assert dup["extracted_chunks"] == 0
+    assert dup["total_index_size"] == 1
+
+    # Uploading modified content under same filename replaces existing chunks
+    updated = b"PostgreSQL transactions and Redis caching ensure consistent inventory stock."
+    rep = client.post("/upload", files={"file": ("notes.md", updated, "text/markdown")}).json()
+    assert rep["status"] == "replaced"
+    assert rep["replaced_chunks"] == 1
+    assert rep["total_index_size"] == 1
+
+    # Confirm new content is what gets searched
+    hits = client.post("/search", json={"query": "Redis PostgreSQL", "top_k": 1}).json()["results"]
+    assert "Redis" in hits[0]["content"]
 
 
 def test_upload_rejects_unsupported_extension(client):

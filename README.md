@@ -1,6 +1,6 @@
 # Intelligent Document Retrieval & Semantic Q&A Engine
 
-An end-to-end semantic document search and Retrieval-Augmented Generation (RAG) engine powered by **Sentence-Transformers (`all-MiniLM-L6-v2`)**, **FAISS**, **FastAPI**, and **Streamlit**.
+An end-to-end semantic document search and Retrieval-Augmented Generation (RAG) engine powered by **Sentence-Transformers (`all-MiniLM-L6-v2`)**, **FAISS (`IndexIDMap2`)**, **FastAPI**, and **Streamlit**.
 
 Upload PDFs, TXT, or Markdown documents, index overlapping text chunks as normalized 384-dimensional dense vectors, retrieve the most relevant passages in milliseconds, and generate citation-grounded answers — either fully offline (extractive synthesis) or through any OpenAI-compatible LLM endpoint.
 
@@ -8,13 +8,14 @@ Upload PDFs, TXT, or Markdown documents, index overlapping text chunks as normal
 
 ## Features
 
-- **Dense Semantic Search:** Encodes passages and natural-language queries with `all-MiniLM-L6-v2` and runs exact cosine similarity search via FAISS `IndexFlatIP` on L2-normalized vectors.
+- **Dense Semantic Search with Fast Deletion:** Uses `all-MiniLM-L6-v2` embeddings inside **FAISS `IndexIDMap2(IndexFlatIP)`** on L2-normalized vectors for exact cosine similarity search and O(k) document deletion via `remove_ids()` — no full re-encoding needed.
+- **SHA-256 Upload Deduplication & Replacement:** Automatically skips duplicate uploads with matching SHA-256 content hashes and replaces outdated chunks cleanly when modified content is re-uploaded under the same filename.
 - **Persistent Vector Store:** Saves both `faiss_index.bin` and chunk metadata (`metadata.json`) atomically to disk, reloading automatically on startup.
+- **Separated Latency Telemetry:** Every `/search` and `/ask` response breaks out `embed_ms` (CPU/GPU query encoding), `faiss_ms` (vector index lookup), and total `latency_ms`.
 - **Overlapping Text Chunking:** Configurable word-window chunking with overlap across `.pdf`, `.txt`, and `.md` files to preserve cross-boundary context.
 - **Grounded Q&A & Hallucination Control:** `/ask` builds a citation-enforced RAG prompt (`[S1]`, `[S2]`, ...), abstains below a configurable similarity threshold, and works offline via extractive sentence synthesis when `OPENAI_API_KEY` is unset.
-- **Three Interfaces:** Production REST API (**FastAPI**), interactive web UI (**Streamlit**), and command-line tool (**CLI**).
-- **Document Management & Metrics:** Per-query retrieval latency (`latency_ms`), index statistics (`/stats`), document listing (`/documents`), single-document deletion with index rebuild, and full index reset.
-- **Ready to Run Anywhere:** Includes `Dockerfile`, `docker-compose.yml`, benchmark script, pytest suite, and GitHub Actions CI.
+- **Evaluation & Benchmarking:** Includes `eval.py` (`Recall@1`, `Recall@3`, `MRR`) and `benchmark.py` (`--with-model` separates embedding vs. FAISS latency).
+- **Three Interfaces + Docker & CI:** FastAPI REST API, Streamlit web UI, CLI tool, `Dockerfile`, `docker-compose.yml`, pytest suite, and GitHub Actions CI.
 
 ---
 
@@ -24,23 +25,27 @@ Upload PDFs, TXT, or Markdown documents, index overlapping text chunks as normal
   PDF / TXT / MD / Raw Text
               │
               ▼
-   ┌─────────────────────┐
-   │ Overlapping Chunker │  (chunk_size=180 words, overlap=40 words)
-   └──────────┬──────────┘
+   ┌──────────────────────┐
+   │  SHA-256 Hash Check  │  (skip exact duplicates / replace updated files)
+   └──────────┬───────────┘
               ▼
-   ┌─────────────────────┐
-   │ SentenceTransformer │  (all-MiniLM-L6-v2, L2-normalized 384-d)
-   └──────────┬──────────┘
+   ┌──────────────────────┐
+   │  Overlapping Chunker │  (chunk_size=180 words, overlap=40 words)
+   └──────────┬───────────┘
               ▼
-   ┌─────────────────────┐       ┌──────────────────────────┐
-   │  FAISS IndexFlatIP  │◄─────►│  Disk Persistence        │
-   │  (exact cosine sim) │       │  faiss_index.bin + json  │
-   └──────────┬──────────┘       └──────────────────────────┘
-              │  Top-K passages + latency_ms
+   ┌──────────────────────┐
+   │  SentenceTransformer │  (all-MiniLM-L6-v2, L2-normalized 384-d)
+   └──────────┬───────────┘
               ▼
-   ┌─────────────────────┐
-   │ Grounded Q&A Layer  │  (OpenAI-compatible LLM or local extractive)
-   └──────────┬──────────┘
+   ┌──────────────────────┐       ┌──────────────────────────┐
+   │ FAISS IndexIDMap2    │◄─────►│  Disk Persistence        │
+   │ (IndexFlatIP + IDs)  │       │  faiss_index.bin + json  │
+   └──────────┬───────────┘       └──────────────────────────┘
+              │  Top-K passages + embed_ms / faiss_ms
+              ▼
+   ┌──────────────────────┐
+   │  Grounded Q&A Layer  │  (OpenAI-compatible LLM or local extractive)
+   └──────────┬───────────┘
               ▼
      FastAPI / Streamlit / CLI
 ```
@@ -52,19 +57,21 @@ Upload PDFs, TXT, or Markdown documents, index overlapping text chunks as normal
 ```text
 semantic-doc-retrieval/
 ├── config.py                 # Environment-driven settings
-├── chunker.py                # PDF/TXT/MD parsing & overlapping chunker
-├── retriever.py              # Thread-safe FAISS engine with persistence
+├── chunker.py                # SHA-256 hashing, PDF/TXT/MD parsing & chunker
+├── retriever.py              # Thread-safe FAISS IndexIDMap2 engine + persistence
 ├── qa.py                     # RAG prompt builder, LLM & extractive synthesis
 ├── main.py                   # FastAPI REST API server
 ├── app.py                    # Streamlit interactive web UI
 ├── cli.py                    # Command-line ingest/search/ask/stats tool
-├── benchmark.py              # FAISS latency benchmark script
+├── eval.py                   # Retrieval quality evaluator (Recall@1, @3, MRR)
+├── benchmark.py              # Separated embed_ms vs faiss_ms latency benchmark
 ├── sample_docs/
 │   └── attention_and_rag_overview.md
 ├── tests/
 │   ├── test_chunker.py
 │   ├── test_qa.py
 │   └── test_api.py
+├── pyproject.toml
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── .env.example
@@ -117,16 +124,16 @@ docker compose up --build
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/` | Service metadata and index summary |
+| `GET` | `/` | Service metadata, index type, and summary |
 | `GET` | `/health` | Health check with vector count |
-| `GET` | `/stats` | Detailed embedding model & FAISS index stats |
-| `GET` | `/documents` | List indexed files with chunk/page/word counts |
-| `POST` | `/upload` | Upload & index a `.pdf`, `.txt`, or `.md` file |
+| `GET` | `/stats` | Embedding model, index type & vector stats |
+| `GET` | `/documents` | List indexed files with chunk/page/word counts and SHA-256 hash |
+| `POST` | `/upload` | Upload & index `.pdf`, `.txt`, or `.md` (deduplicates/replaces) |
 | `POST` | `/upload-pdf` | Backwards-compatible PDF-only upload endpoint |
-| `POST` | `/ingest-text` | Ingest raw JSON text directly |
-| `POST` | `/search` | Semantic vector similarity search with `latency_ms` |
-| `POST` | `/ask` | Retrieve context and synthesize a cited answer |
-| `DELETE` | `/documents/{filename}` | Remove a document and rebuild the FAISS index |
+| `POST` | `/ingest-text` | Ingest raw JSON text directly (deduplicates/replaces) |
+| `POST` | `/search` | Semantic vector search returning `embed_ms`, `faiss_ms`, `latency_ms` |
+| `POST` | `/ask` | Retrieve context and synthesize a cited answer with latency breakdown |
+| `DELETE` | `/documents/{filename}` | Remove chunks instantly via `IndexIDMap2.remove_ids()` |
 | `DELETE` | `/documents` | Reset the entire vector index |
 
 ### Example Usage
@@ -158,18 +165,27 @@ python cli.py stats
 
 ---
 
-## Benchmark & Testing
+## Evaluation, Benchmarks & Testing
 
-Measure FAISS search latency over 10,000 synthetic 384-d vectors:
+Measure retrieval quality (`Recall@1`, `Recall@3`, `MRR`) with either the zero-download TF-IDF baseline (runs in CI) or real dense embeddings:
+
+```bash
+python eval.py --mode tfidf
+python eval.py --mode dense   # requires sentence-transformers + model download
+```
+
+Measure FAISS index search latency (and optionally real CPU query embedding time):
 
 ```bash
 python benchmark.py --chunks 10000 --dim 384 --queries 100 --top-k 5
+python benchmark.py --chunks 10000 --queries 50 --with-model
 ```
 
-Run the test suite:
+Run the test suite & linter:
 
 ```bash
 pip install -r requirements-dev.txt
+ruff check .
 pytest -v
 ```
 
